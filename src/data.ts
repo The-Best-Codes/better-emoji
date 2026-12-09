@@ -21,7 +21,7 @@ export function loadKeywords(): Promise<void> {
       kwPromise = null;
     }));
 }
-const STRIP = (s: string) => s.replace(/\ufe0f/g, "");
+const STRIP = (s: string) => s.replace(/[\ufe0f\u{1f3fb}-\u{1f3ff}]/gu, "");
 const CHAR = new Map(EMOJIS.map((e, i) => [STRIP(e[1]), i]));
 export const ALL = EMOJIS.map((_, i) => i);
 
@@ -34,6 +34,9 @@ export function comboUrl(left: string, right: string, date: string) {
   return `https://www.gstatic.com/android/keyboard/emojikitchen/${date}/${u(left)}/${u(left)}_${u(right)}.png`;
 }
 
+export const thumbUrl = (url: string, px: number) => `${url}=s${px}-rw`;
+export const fullUrl = (url: string) => url.replace(/=s\d+-rw$/, "");
+
 export type Combo = { p: number; url: string };
 export type Combos = { list: Combo[]; byPartner: Map<number, Combo> };
 
@@ -41,7 +44,7 @@ const cache = new Map<number, Promise<Combos>>();
 export const loaded = new Map<number, Combos>();
 declare global {
   interface Window {
-    __pre?: Record<string, Promise<number[]>>;
+    __pre?: Record<string, Promise<number[] | null>>;
   }
 }
 
@@ -49,13 +52,14 @@ export function loadCombos(i: number): Promise<Combos> {
   let p = cache.get(i);
   if (p) return p;
   const cp = EMOJIS[i][0];
-  const pre = window.__pre?.[cp];
-  const src: Promise<number[]> =
-    pre ??
+  const get = (): Promise<number[]> =>
     fetch(`d/${HASH}/${cp}.json`).then((r) => {
       if (!r.ok) throw new Error(String(r.status));
       return r.json();
     });
+  const pre = window.__pre?.[cp];
+  if (pre) delete window.__pre![cp];
+  const src = pre ? pre.then((arr) => arr ?? get(), get) : get();
   p = src.then((arr) => {
     const list: Combo[] = new Array(arr.length / 2);
     const byPartner = new Map<number, Combo>();

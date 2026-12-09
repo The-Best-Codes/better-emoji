@@ -45,9 +45,8 @@ const dates = [
 ].sort();
 const dateIdx = new Map(dates.map((d, i) => [d, i]));
 
-const perEmoji = list.map((e) => {
-  const out = [];
-  const partners = Object.values(e.combinations)
+const partnersOf = list.map((e) =>
+  Object.values(e.combinations)
     .map((arr) => arr.find((c) => c.isLatest))
     .filter(Boolean)
     .map((c) => {
@@ -58,11 +57,16 @@ const perEmoji = list.map((e) => {
       const flip = c.leftEmojiCodepoint === e.emojiCodepoint ? 0 : 1;
       return { p: index.get(other), d: dateIdx.get(c.date), flip };
     })
-    .filter((x) => x.p !== undefined)
-    .sort((a, b) => a.p - b.p);
-  for (const x of partners) out.push(x.p, x.d * 2 + x.flip);
-  return out;
+    .filter((x) => x.p !== undefined),
+);
+partnersOf.forEach((partners, i) => {
+  for (const x of partners)
+    if (!partnersOf[x.p].some((y) => y.p === i))
+      partnersOf[x.p].push({ p: i, d: x.d, flip: x.flip ^ 1 });
 });
+const perEmoji = partnersOf.map((partners) =>
+  partners.sort((a, b) => a.p - b.p).flatMap((x) => [x.p, x.d * 2 + x.flip]),
+);
 
 const hash = crypto
   .createHash("sha1")

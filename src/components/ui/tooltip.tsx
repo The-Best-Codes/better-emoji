@@ -1,23 +1,25 @@
 import type { JSX } from "@solidjs/web";
-import { Portal } from "@solidjs/web";
-import { createEffect, createSignal, onSettled, Show } from "solid-js";
-import { place, type Side } from "./position";
+import { createMemo, createSignal, onSettled } from "solid-js";
+import * as T from "@kobalte/core/tooltip";
 
-type Tip = { el: Element; content: () => JSX.Element; side: Side };
+type Side = "top" | "bottom" | "left" | "right";
+type Tip = { el: HTMLElement; content: () => JSX.Element; side: Side };
 const [tip, setTip] = createSignal<Tip | null>(null);
 let timer = 0;
 let lastHide = 0;
 const canHover = () => matchMedia("(hover: hover) and (pointer: fine)").matches;
 
 export function showTooltip(
-  el: Element,
+  el: HTMLElement,
   content: () => JSX.Element,
   side: Side = "top",
   delay = 400,
 ) {
   if (!canHover()) return;
   clearTimeout(timer);
-  const go = () => setTip({ el, content, side });
+  const go = () => {
+    if (el.isConnected) setTip({ el, content, side });
+  };
   if (tip() || performance.now() - lastHide < 400) go();
   else timer = window.setTimeout(go, delay);
 }
@@ -44,52 +46,42 @@ export const tooltip =
   };
 
 export function TooltipProvider() {
-  let pos: HTMLDivElement | undefined;
-  const [side, setSide] = createSignal<Side>("top", { ownedWrite: true });
-  const [arrowX, setArrowX] = createSignal(0, { ownedWrite: true });
-
   onSettled(() => {
     addEventListener("scroll", hideTooltip, true);
-    return () => removeEventListener("scroll", hideTooltip, true);
+    addEventListener("keydown", hideTooltip, true);
+    return () => {
+      removeEventListener("scroll", hideTooltip, true);
+      removeEventListener("keydown", hideTooltip, true);
+    };
   });
 
-  createEffect(
-    () => tip(),
-    (t) => {
-      if (!t || !pos) return;
-      if (!t.el.isConnected) return hideTooltip();
-      const a = t.el.getBoundingClientRect();
-      setSide(place(a, pos, t.side, "center", 6, 0));
-      const m = /translate3d\(([-\d.]+)px/.exec(pos.style.transform);
-      setArrowX(a.left + a.width / 2 - (m ? +m[1] : 0));
-    },
-  );
+  const lastTip = createMemo<Tip | null>((prev) => tip() ?? prev ?? null);
+  const anchorRect = createMemo(() => {
+    const el = lastTip()?.el;
+    return () => el?.getBoundingClientRect();
+  });
 
   return (
-    <Show when={tip()}>
-      {(t) => (
-        <Portal>
-          <div
-            ref={(el) => (pos = el)}
-            class="pointer-events-none fixed top-0 left-0 isolate z-50"
-            data-side={side()}
-          >
-            <div
-              role="tooltip"
-              data-slot="tooltip-content"
-              data-side={side()}
-              class="z-50 inline-flex w-fit max-w-xs origin-(--transform-origin) animate-in items-center gap-1.5 rounded-md bg-foreground px-3 py-1.5 text-xs text-background fade-in-0 zoom-in-95 has-data-[slot=kbd]:pr-1.5 **:data-[slot=kbd]:relative **:data-[slot=kbd]:isolate **:data-[slot=kbd]:z-50 **:data-[slot=kbd]:rounded-sm"
-            >
-              {t().content()}
-              <span
-                data-side={side()}
-                style={{ left: `${arrowX() - 5}px` }}
-                class="absolute z-50 size-2.5 translate-y-[calc(-50%-2px)] rotate-45 rounded-xs bg-foreground fill-foreground data-[side=bottom]:top-1 data-[side=top]:-bottom-2.5"
-              />
-            </div>
-          </div>
-        </Portal>
-      )}
-    </Show>
+    <T.Root
+      open={tip() !== null}
+      onOpenChange={() => {}}
+      getAnchorRect={anchorRect()}
+      placement={lastTip()?.side ?? "top"}
+      gutter={-1}
+      openDelay={0}
+      closeDelay={0}
+      ignoreSafeArea
+    >
+      <T.Portal>
+        <T.Content
+          data-slot="tooltip-content"
+          class="pointer-events-none z-50 inline-flex w-fit max-w-xs origin-(--kb-tooltip-content-transform-origin) animate-in items-center gap-1.5 rounded-md bg-foreground px-3 py-1.5 text-xs text-background fade-in-0 zoom-in-95 has-data-[slot=kbd]:pr-1.5 **:data-[slot=kbd]:relative **:data-[slot=kbd]:isolate **:data-[slot=kbd]:z-50 **:data-[slot=kbd]:rounded-sm"
+          {...({ onDismiss: null } as object)}
+        >
+          {lastTip()?.content()}
+          <T.Arrow size={14} />
+        </T.Content>
+      </T.Portal>
+    </T.Root>
   );
 }

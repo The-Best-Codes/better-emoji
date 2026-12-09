@@ -35,14 +35,17 @@
         m.addEventListener("change", f);
       })();
       (function () {
-        var a = new URLSearchParams(location.search).get("a");
+        var sp = new URLSearchParams(location.search);
+        var a = (sp.get("a") || sp.get("b") || "").toLowerCase();
         window.__pre = {};
-        if (a && /^[0-9a-f-]+$/.test(a))
-          window.__pre[a] = fetch("d/%VITE_DATA_HASH%/" + a + ".json").then(
-            function (r) {
-              return r.json();
-            },
-          );
+        if (/^[0-9a-f-]+$/.test(a))
+          window.__pre[a] = fetch("d/%VITE_DATA_HASH%/" + a + ".json")
+            .then(function (r) {
+              return r.ok ? r.json() : null;
+            })
+            .catch(function () {
+              return null;
+            });
       })();
     </script>
   </head>
