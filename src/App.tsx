@@ -608,21 +608,29 @@ export function App() {
                 aria-label={`${anchorName()} + ${name(partner)}`}
                 class="rounded-xl p-[6%] hover:bg-muted"
               >
-                <img
-                  src={(() => {
+                <Show
+                  keyed
+                  when={(() => {
                     const url = c().byPartner.get(partner)?.url;
                     const px = thumbSize(cellPx());
                     return url && px ? thumbUrl(url, px) : url;
                   })()}
-                  onError={(e) => {
-                    const img = e.currentTarget;
-                    const full = fullUrl(img.src);
-                    if (img.src !== full) img.src = full;
-                  }}
-                  decoding="async"
-                  alt=""
-                  class="size-full"
-                />
+                >
+                  {(src) => (
+                    <img
+                      src={src}
+                      onLoad={(e) => (e.currentTarget.dataset.loaded = "")}
+                      onError={(e) => {
+                        const img = e.currentTarget;
+                        const full = fullUrl(img.src);
+                        if (img.src !== full) img.src = full;
+                      }}
+                      decoding="async"
+                      alt=""
+                      class="size-full rounded-full bg-muted data-loaded:rounded-none data-loaded:bg-transparent"
+                    />
+                  )}
+                </Show>
               </button>
             )}
           />
@@ -890,7 +898,7 @@ export function App() {
           </main>
         </div>
       </Show>
-      <Toaster />
+      <Toaster position="bottom-center" />
       <TooltipProvider />
     </>
   );
