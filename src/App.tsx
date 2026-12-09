@@ -250,7 +250,7 @@ export function App() {
     (() => {
       const raw = ls.get("size");
       const s = raw === null ? NaN : Number(raw);
-      return (SIZES as readonly number[]).includes(s) ? (s as Size) : 128;
+      return (SIZES as readonly number[]).includes(s) ? (s as Size) : 0;
     })(),
   );
   const setSize = (s: Size) => {
