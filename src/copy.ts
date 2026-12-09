@@ -17,6 +17,85 @@ function fetchBlob(url: string) {
   return p;
 }
 
+const lanczos = (x: number) => {
+  if (x === 0) return 1;
+  if (x <= -3 || x >= 3) return 0;
+  const p = Math.PI * x;
+  return (3 * Math.sin(p) * Math.sin(p / 3)) / (p * p);
+};
+
+function resizeAxis(
+  src: Float32Array,
+  w: number,
+  h: number,
+  n: number,
+  horizontal: boolean,
+) {
+  const from = horizontal ? w : h;
+  const lines = horizontal ? h : w;
+  const ow = horizontal ? n : w;
+  const out = new Float32Array(ow * (horizontal ? h : n) * 4);
+  const inStep = horizontal ? 4 : w * 4;
+  const inLine = horizontal ? w * 4 : 4;
+  const outStep = horizontal ? 4 : ow * 4;
+  const outLine = horizontal ? ow * 4 : 4;
+  const ratio = from / n;
+  const scale = Math.max(1, ratio);
+  const weights = new Float32Array(Math.ceil(6 * scale) + 2);
+  for (let i = 0; i < n; i++) {
+    const center = (i + 0.5) * ratio;
+    const lo = Math.max(0, Math.floor(center - 3 * scale));
+    const hi = Math.min(from, Math.ceil(center + 3 * scale));
+    let sum = 0;
+    for (let j = lo; j < hi; j++)
+      sum += weights[j - lo] = lanczos((j + 0.5 - center) / scale);
+    for (let line = 0; line < lines; line++) {
+      let r = 0,
+        g = 0,
+        b = 0,
+        a = 0;
+      for (let j = lo; j < hi; j++) {
+        const k = line * inLine + j * inStep;
+        const wt = weights[j - lo];
+        r += src[k] * wt;
+        g += src[k + 1] * wt;
+        b += src[k + 2] * wt;
+        a += src[k + 3] * wt;
+      }
+      const o = line * outLine + i * outStep;
+      out[o] = r / sum;
+      out[o + 1] = g / sum;
+      out[o + 2] = b / sum;
+      out[o + 3] = a / sum;
+    }
+  }
+  return out;
+}
+
+function resize(img: ImageData, tw: number, th: number) {
+  const { width: w, height: h, data } = img;
+  const pre = new Float32Array(data.length);
+  for (let i = 0; i < data.length; i += 4) {
+    const a = data[i + 3] / 255;
+    pre[i] = data[i] * a;
+    pre[i + 1] = data[i + 1] * a;
+    pre[i + 2] = data[i + 2] * a;
+    pre[i + 3] = data[i + 3];
+  }
+  const res = resizeAxis(resizeAxis(pre, w, h, tw, true), tw, h, th, false);
+  const out = new ImageData(tw, th);
+  for (let i = 0; i < res.length; i += 4) {
+    const a = Math.min(255, res[i + 3]);
+    if (a <= 0) continue;
+    const k = 255 / a;
+    out.data[i] = res[i] * k;
+    out.data[i + 1] = res[i + 1] * k;
+    out.data[i + 2] = res[i + 2] * k;
+    out.data[i + 3] = a;
+  }
+  return out;
+}
+
 export async function pngAt(url: string, size: Size): Promise<Blob> {
   const blob = await fetchBlob(url);
   if (size === 0)
@@ -24,29 +103,22 @@ export async function pngAt(url: string, size: Size): Promise<Blob> {
       ? blob
       : new Blob([blob], { type: "image/png" });
   const bmp = await createImageBitmap(blob);
-  let src: CanvasImageSource = bmp;
-  let w = bmp.width,
-    h = bmp.height;
-  const target = size;
+  const { width: w, height: h } = bmp;
   const mk = (cw: number, ch: number) => {
     const c = document.createElement("canvas");
     c.width = cw;
     c.height = ch;
-    const ctx = c.getContext("2d")!;
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = "high";
-    return [c, ctx] as const;
+    return [c, c.getContext("2d")!] as const;
   };
-  while (w / 2 >= target) {
-    const [c, ctx] = mk(Math.round(w / 2), Math.round(h / 2));
-    ctx.drawImage(src, 0, 0, c.width, c.height);
-    src = c;
-    w = c.width;
-    h = c.height;
-  }
-  const [out, ctx] = mk(target, Math.round((target * h) / w));
-  ctx.drawImage(src, 0, 0, out.width, out.height);
+  const [, sctx] = mk(w, h);
+  sctx.drawImage(bmp, 0, 0);
   bmp.close();
+  const [out, ctx] = mk(size, Math.round((size * h) / w));
+  ctx.putImageData(
+    resize(sctx.getImageData(0, 0, w, h), out.width, out.height),
+    0,
+    0,
+  );
   return new Promise((res, rej) =>
     out.toBlob(
       (b) => (b ? res(b) : rej(new Error("encode failed"))),
