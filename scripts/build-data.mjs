@@ -72,6 +72,7 @@ const hash = crypto
   .createHash("sha1")
   .update(
     JSON.stringify([
+      "m2",
       dates,
       perEmoji,
       list.map((e) => [e.emojiCodepoint, e.alt, e.category, e.keywords]),
@@ -80,17 +81,57 @@ const hash = crypto
   .digest("hex")
   .slice(0, 10);
 
-const emojis = list.map((e, i) => [
-  e.emojiCodepoint,
-  e.emoji,
-  e.alt.replace(/_/g, " "),
-  catOf(e),
-  perEmoji[i].length / 2,
-]);
+const N = list.length;
+const SEP = "|";
+const charOf = (cp) =>
+  String.fromCodePoint(...cp.split("-").map((h) => parseInt(h, 16)));
+const emojis = list
+  .map((e) => {
+    const name = e.alt.replace(/_/g, " ");
+    if (charOf(e.emojiCodepoint) !== e.emoji)
+      throw new Error(`emoji mismatch for ${e.emojiCodepoint}`);
+    if (!/^[0-9a-f-]+$/.test(e.emojiCodepoint) || name.includes(SEP))
+      throw new Error(`unencodable emoji ${e.emojiCodepoint}`);
+    return `${e.emojiCodepoint} ${name}`;
+  })
+  .join(SEP);
 
 fs.writeFileSync(
   path.join(root, "src", "data.json"),
-  JSON.stringify({ hash, cats: CATS, dates, emojis }),
+  JSON.stringify({ hash, emojis }),
+);
+
+const BASE = 48;
+if (dates.length + BASE > 126 || N >= 64 * 64)
+  throw new Error("matrix encoding overflow");
+const first = new Array(N).fill(Infinity);
+perEmoji.forEach((arr, i) => {
+  for (let k = 1; k < arr.length; k += 2)
+    first[i] = Math.min(first[i], arr[k] >> 1);
+});
+const order = list
+  .map((_, i) => i)
+  .sort((a, b) => first[a] - first[b] || a - b);
+const pos = new Array(N);
+order.forEach((i, k) => (pos[i] = k));
+
+const matrix = Buffer.alloc(N * N, BASE);
+perEmoji.forEach((arr, i) => {
+  for (let k = 0; k < arr.length; k += 2) {
+    const p = arr[k];
+    const v = arr[k + 1];
+    const [l, r] = v & 1 ? [p, i] : [i, p];
+    const at = pos[l] * N + pos[r];
+    const cell = BASE + 1 + (v >> 1);
+    if (matrix[at] !== BASE && matrix[at] !== cell)
+      throw new Error(`conflicting mashup ${l}/${r}`);
+    if (l !== r && matrix[pos[r] * N + pos[l]] !== BASE)
+      throw new Error(`two-way mashup ${l}/${r}`);
+    matrix[at] = cell;
+  }
+});
+const posBytes = Buffer.from(
+  pos.flatMap((v) => [BASE + (v >> 6), BASE + (v & 63)]),
 );
 
 const outDir = path.join(root, "public", "d");
@@ -106,12 +147,8 @@ fs.writeFileSync(
     ),
   ),
 );
-let bytes = 0;
-list.forEach((e, i) => {
-  const s = JSON.stringify(perEmoji[i]);
-  bytes += s.length;
-  fs.writeFileSync(path.join(outDir, hash, `${e.emojiCodepoint}.json`), s);
-});
+const packed = Buffer.concat([matrix, posBytes, Buffer.from(dates.join(","))]);
+fs.writeFileSync(path.join(outDir, hash, "m.txt"), packed);
 console.log(
-  `emojis=${list.length} dates=${dates.length} hash=${hash} comboBytes=${bytes}`,
+  `emojis=${N} dates=${dates.length} hash=${hash} matrixBytes=${packed.length}`,
 );

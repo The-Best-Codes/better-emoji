@@ -1,7 +1,7 @@
 import type { IconNode } from "lucide";
 import type { ComponentProps } from "@solidjs/web";
 import { omit } from "solid-js";
-import { cn } from "@/lib/utils";
+import { cx } from "@/lib/utils";
 
 const toMarkup = (node: IconNode) =>
   node
@@ -31,7 +31,7 @@ export function Icon(props: ComponentProps<"svg"> & { icon: IconNode }) {
       stroke-linecap="round"
       stroke-linejoin="round"
       aria-hidden="true"
-      class={cn("lucide", props.class as string)}
+      class={cx("lucide", props.class)}
       innerHTML={markup()}
       {...rest}
     />

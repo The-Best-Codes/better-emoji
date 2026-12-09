@@ -21,12 +21,15 @@ import {
 } from "lucide";
 import {
   ALL,
-  EMOJIS,
+  CHARS,
+  CODES,
   INDEX,
+  NAMES,
+  combos,
   fullUrl,
   loadCombos,
-  loaded,
   loadKeywords,
+  loadMatrix,
   searchEmoji,
   thumbUrl,
   type Combos,
@@ -45,26 +48,17 @@ import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
 import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
-import { Toaster, toast } from "@/components/ui/sonner";
+import { loadUi, toast, ui, type Ui } from "@/lib/ui";
 import {
   TooltipProvider,
   hideTooltip,
   showTooltip,
   tooltip,
 } from "@/components/ui/tooltip";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 
 type Side = "l" | "r";
 const other = (s: Side): Side => (s === "l" ? "r" : "l");
-const name = (i: number) => EMOJIS[i][2];
+const name = (i: number) => NAMES[i];
 const title = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const sizeText = (s: Size) => (s ? `${s} px` : "Original");
 const fileName = (a: number, b: number) =>
@@ -90,7 +84,11 @@ function readUrl() {
   return { l: id("a"), r: id("b") };
 }
 
-const RANDOM_POOL = EMOJIS.flatMap((e, i) => (e[4] ? [i] : []));
+let randomPool: number[] | null = null;
+const idle = (f: () => void) =>
+  "requestIdleCallback" in window
+    ? requestIdleCallback(f, { timeout: 1000 })
+    : setTimeout(f, 200);
 
 function thumbSize(cellPx: number) {
   const need = cellPx * 0.88 * (window.devicePixelRatio || 1) * 0.85;
@@ -272,14 +270,19 @@ export function App() {
     s === "l" ? setLeft(v) : setRight(v);
   const combosFor = (i: number | null): Combos | null => (
     loads(),
-    i === null ? null : (loaded.get(i) ?? null)
+    i === null ? null : combos(i)
   );
   const combosOf = (s: Side) => combosFor(get(s));
 
   onSettled(() => {
-    const ric =
-      window.requestIdleCallback ?? ((f: () => void) => setTimeout(f, 200));
-    ric(() => loadKeywords().then(() => setKw(1)));
+    loadMatrix().then(
+      () => setLoads((n) => n + 1),
+      () => {},
+    );
+    idle(() => {
+      loadUi().catch(() => {});
+      loadKeywords().then(() => setKw(1));
+    });
   });
 
   const [failed, setFailed] = createSignal<ReadonlySet<number>>(new Set());
@@ -287,7 +290,7 @@ export function App() {
   const pending = new Set<number>();
   let loadTimer = 0;
   const load = (i: number) => {
-    if (pending.has(i) || loaded.has(i)) return;
+    if (pending.has(i) || combos(i)) return;
     pending.add(i);
     loadCombos(i).then(
       () => {
@@ -310,7 +313,7 @@ export function App() {
     ([l, r]) => {
       clearTimeout(loadTimer);
       const sel = [l, r].filter((i): i is number => i !== null);
-      const missing = sel.filter((i) => !loaded.has(i));
+      const missing = sel.filter((i) => !combos(i));
       if (!missing.length) return;
       const go = () => missing.forEach(load);
       if (missing.length < sel.length) loadTimer = window.setTimeout(go, 200);
@@ -335,8 +338,8 @@ export function App() {
   let lastUrlWrite = -1e9;
   const pageUrl = () => {
     const sp = new URLSearchParams();
-    if (sel[0] !== null) sp.set("a", EMOJIS[sel[0]][0]);
-    if (sel[1] !== null) sp.set("b", EMOJIS[sel[1]][0]);
+    if (sel[0] !== null) sp.set("a", CODES[sel[0]]);
+    if (sel[1] !== null) sp.set("b", CODES[sel[1]]);
     const s = sp.toString();
     return (s ? `?${s}` : location.pathname) + location.hash;
   };
@@ -362,7 +365,7 @@ export function App() {
       }
       document.title =
         l !== null && r !== null
-          ? `${EMOJIS[l][1]} + ${EMOJIS[r][1]} · Better Emoji`
+          ? `${CHARS[l]} + ${CHARS[r]} · Better Emoji`
           : "Better Emoji";
       if (urlTimer) return;
       const wait = 400 - (performance.now() - lastUrlWrite);
@@ -382,16 +385,12 @@ export function App() {
     const l = left(),
       r = right();
     if (l === null || r === null) return null;
-    return (
-      combosFor(l)?.byPartner.get(r) ?? combosFor(r)?.byPartner.get(l) ?? null
-    );
+    return combosFor(l)?.url(r) ?? null;
   });
   const loadFailed = createMemo(
     () => (
       loads(),
-      [left(), right()].some(
-        (i) => i !== null && failed().has(i) && !loaded.has(i),
-      )
+      [left(), right()].some((i) => i !== null && failed().has(i) && !combos(i))
     ),
   );
   const noCombo = createMemo(
@@ -419,11 +418,13 @@ export function App() {
   };
   const back = () => (right() !== null ? setRight(null) : setLeft(null));
   const random = async () => {
-    const a = RANDOM_POOL[(Math.random() * RANDOM_POOL.length) | 0];
     try {
+      await loadMatrix();
+      const pool = (randomPool ??= ALL.filter((i) => combos(i)!.list.length));
+      const a = pool[(Math.random() * pool.length) | 0];
       const c = await loadCombos(a);
       setLeft(a);
-      setRight(c.list[(Math.random() * c.list.length) | 0].p);
+      setRight(c.list[(Math.random() * c.list.length) | 0]);
       setMView("mix");
     } catch {
       toast.error("Couldn't load mixes");
@@ -490,18 +491,18 @@ export function App() {
         if (!list?.length) return;
         e.preventDefault();
         const s = other(a);
-        const cur = list.findIndex((x) => x.p === get(s));
+        const cur = list.indexOf(get(s) ?? -1);
         const n =
           cur < 0
             ? 0
             : (cur + (e.key === "ArrowRight" ? 1 : -1) + list.length) %
               list.length;
-        set(s, list[n].p);
+        set(s, list[n]);
       } else if (e.key === "/") {
         e.preventDefault();
         leftSearch?.focus();
       } else if (e.key === "r") random();
-      else if (e.key === "c" && result()) doCopy(result()!.url);
+      else if (e.key === "c" && result()) doCopy(result()!);
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
@@ -516,7 +517,7 @@ export function App() {
         get(p.side) !== i &&
         get(other(p.side)) !== null &&
         oc !== null &&
-        !oc.byPartner.has(i)
+        !oc.has(i)
       );
     };
     return (
@@ -550,7 +551,6 @@ export function App() {
             reveal={get(p.side)}
             onPick={(i) => pick(p.side, i)}
             onHover={(i, el) => {
-              loadCombos(i);
               showTooltip(el, () => title(name(i)), "top", 500);
             }}
             cell={(i) => (
@@ -562,7 +562,7 @@ export function App() {
                 tabindex={blocked(i) ? -1 : 0}
                 class="rounded-lg text-[calc(var(--cell)*0.6)] hover:bg-muted aria-disabled:opacity-20 aria-pressed:ring-2 aria-pressed:ring-ring aria-pressed:ring-inset"
               >
-                {EMOJIS[i][1]}
+                {CHARS[i]}
               </button>
             )}
           />
@@ -572,14 +572,14 @@ export function App() {
   };
 
   const MixGrid = (p: { side: Side }) => {
-    const combos = () => combosOf(p.side);
-    const ids = createMemo(() => combos()?.list.map((c) => c.p) ?? []);
+    const mixes = () => combosOf(p.side);
+    const ids = createMemo(() => mixes()?.list ?? []);
     const anchorName = () => {
       const a = get(p.side);
       return a === null ? "" : name(a);
     };
     return (
-      <Show when={combos()}>
+      <Show when={mixes()}>
         {(c) => (
           <VGrid
             label="Mixes"
@@ -611,7 +611,7 @@ export function App() {
                 <Show
                   keyed
                   when={(() => {
-                    const url = c().byPartner.get(partner)?.url;
+                    const url = c().url(partner);
                     const px = thumbSize(cellPx());
                     return url && px ? thumbUrl(url, px) : url;
                   })()}
@@ -639,133 +639,168 @@ export function App() {
     );
   };
 
-  const SizeItems = (p: { act: (s: Size) => void }) => (
-    <For each={SIZES as unknown as Size[]}>
-      {(s) => (
-        <DropdownMenuRadioItem
-          value={String(s)}
-          onSelect={() => {
-            setSize(s);
-            p.act(s);
+  let wantMenu: string | null = null;
+  const Menu = (p: {
+    label: string;
+    variant?: "outline";
+    children: (m: Ui) => JSX.Element;
+  }) => (
+    <Show
+      when={ui()}
+      fallback={
+        <Button
+          variant={p.variant}
+          size="icon-lg"
+          aria-label={p.label}
+          aria-haspopup="true"
+          aria-expanded="false"
+          onClick={() => {
+            wantMenu = p.label;
+            loadUi().catch(() => (wantMenu = null));
           }}
         >
-          {sizeText(s)}
-        </DropdownMenuRadioItem>
-      )}
-    </For>
+          <Icon icon={ChevronDown} />
+        </Button>
+      }
+    >
+      {(m) => {
+        const M = m();
+        const open = wantMenu === p.label;
+        if (open) wantMenu = null;
+        return (
+          <M.DropdownMenu placement="top-end" gutter={6} defaultOpen={open}>
+            <M.DropdownMenuTrigger
+              as={Button}
+              variant={p.variant}
+              size="icon-lg"
+              aria-label={p.label}
+            >
+              <Icon icon={ChevronDown} />
+            </M.DropdownMenuTrigger>
+            <M.DropdownMenuContent>{p.children(M)}</M.DropdownMenuContent>
+          </M.DropdownMenu>
+        );
+      }}
+    </Show>
   );
 
-  const Result = () => (
-    <Show when={result()}>
-      {(c) => (
-        <div class="flex min-h-0 flex-1 flex-col items-center justify-center gap-6 p-4">
-          <img
-            src={c().url}
-            alt={`${name(left()!)} + ${name(right()!)}`}
-            draggable="true"
-            class="aspect-square w-full max-w-[min(26rem,55dvh)]"
-          />
-          <div class="flex flex-wrap items-center justify-center gap-2">
-            <ButtonGroup>
+  const SizeItems = (p: { m: Ui; act: (s: Size) => void }) => (
+    <p.m.DropdownMenuRadioGroup value={String(size())}>
+      <For each={SIZES as unknown as Size[]}>
+        {(s) => (
+          <p.m.DropdownMenuRadioItem
+            value={String(s)}
+            onSelect={() => {
+              setSize(s);
+              p.act(s);
+            }}
+          >
+            {sizeText(s)}
+          </p.m.DropdownMenuRadioItem>
+        )}
+      </For>
+    </p.m.DropdownMenuRadioGroup>
+  );
+
+  const Result = () => {
+    loadUi().catch(() => {});
+    return (
+      <Show when={result()}>
+        {(c) => (
+          <div class="flex min-h-0 flex-1 flex-col items-center justify-center gap-6 p-4">
+            <img
+              src={c()}
+              alt={`${name(left()!)} + ${name(right()!)}`}
+              draggable="true"
+              class="aspect-square w-full max-w-[min(26rem,55dvh)]"
+            />
+            <div class="flex flex-wrap items-center justify-center gap-2">
+              <ButtonGroup>
+                <Button
+                  size="lg"
+                  onClick={() => doCopy(c())}
+                  ref={tooltip(() => (
+                    <>
+                      Copy {sizeText(size())} <Kbd>C</Kbd>
+                    </>
+                  ))}
+                >
+                  <Icon icon={Copy} data-icon="inline-start" /> Copy
+                </Button>
+                <Menu label="Copy options">
+                  {(M) => (
+                    <>
+                      <SizeItems m={M} act={(s) => doCopy(c(), s)} />
+                      <M.DropdownMenuSeparator />
+                      <M.DropdownMenuItem
+                        onSelect={() => copyLink(c(), "Copied image link")}
+                      >
+                        <Icon icon={Link} /> Copy image link
+                      </M.DropdownMenuItem>
+                      <M.DropdownMenuItem
+                        onSelect={() =>
+                          copyLink(
+                            new URL(pageUrl(), location.href).href,
+                            "Copied page link",
+                          )
+                        }
+                      >
+                        <Icon icon={Link} /> Copy page link
+                      </M.DropdownMenuItem>
+                    </>
+                  )}
+                </Menu>
+              </ButtonGroup>
+              <ButtonGroup>
+                <Button
+                  variant="outline"
+                  size="lg"
+                  onClick={() => doSave(c())}
+                  ref={tooltip(() => `Save ${sizeText(size())}`)}
+                >
+                  <Icon icon={Download} data-icon="inline-start" /> Save
+                </Button>
+                <Menu label="Save options" variant="outline">
+                  {(M) => (
+                    <>
+                      <SizeItems m={M} act={(s) => doSave(c(), s)} />
+                      <Show when={shareOk}>
+                        <M.DropdownMenuSeparator />
+                        <M.DropdownMenuItem
+                          onSelect={() =>
+                            share(
+                              c(),
+                              size(),
+                              fileName(left()!, right()!),
+                            ).catch(() => {})
+                          }
+                        >
+                          <Icon icon={Share2} /> Share…
+                        </M.DropdownMenuItem>
+                      </Show>
+                    </>
+                  )}
+                </Menu>
+              </ButtonGroup>
               <Button
-                size="lg"
-                onClick={() => doCopy(c().url)}
+                variant="ghost"
+                size="icon-lg"
+                aria-label="All mixes"
+                onClick={back}
                 ref={tooltip(() => (
                   <>
-                    Copy {sizeText(size())} <Kbd>C</Kbd>
+                    All mixes <Kbd>Esc</Kbd>
                   </>
                 ))}
               >
-                <Icon icon={Copy} data-icon="inline-start" /> Copy
+                <Icon icon={LayoutGrid} />
               </Button>
-              <DropdownMenu placement="top-end" gutter={6}>
-                <DropdownMenuTrigger
-                  as={Button}
-                  size="icon-lg"
-                  aria-label="Copy options"
-                >
-                  <Icon icon={ChevronDown} />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent>
-                  <DropdownMenuRadioGroup value={String(size())}>
-                    <SizeItems act={(s) => doCopy(c().url, s)} />
-                  </DropdownMenuRadioGroup>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    onSelect={() => copyLink(c().url, "Copied image link")}
-                  >
-                    <Icon icon={Link} /> Copy image link
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onSelect={() =>
-                      copyLink(
-                        new URL(pageUrl(), location.href).href,
-                        "Copied page link",
-                      )
-                    }
-                  >
-                    <Icon icon={Link} /> Copy page link
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </ButtonGroup>
-            <ButtonGroup>
-              <Button
-                variant="outline"
-                size="lg"
-                onClick={() => doSave(c().url)}
-                ref={tooltip(() => `Save ${sizeText(size())}`)}
-              >
-                <Icon icon={Download} data-icon="inline-start" /> Save
-              </Button>
-              <DropdownMenu placement="top-end" gutter={6}>
-                <DropdownMenuTrigger
-                  as={Button}
-                  variant="outline"
-                  size="icon-lg"
-                  aria-label="Save options"
-                >
-                  <Icon icon={ChevronDown} />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent>
-                  <DropdownMenuRadioGroup value={String(size())}>
-                    <SizeItems act={(s) => doSave(c().url, s)} />
-                  </DropdownMenuRadioGroup>
-                  <Show when={shareOk}>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      onSelect={() =>
-                        share(
-                          c().url,
-                          size(),
-                          fileName(left()!, right()!),
-                        ).catch(() => {})
-                      }
-                    >
-                      <Icon icon={Share2} /> Share…
-                    </DropdownMenuItem>
-                  </Show>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </ButtonGroup>
-            <Button
-              variant="ghost"
-              size="icon-lg"
-              aria-label="All mixes"
-              onClick={back}
-              ref={tooltip(() => (
-                <>
-                  All mixes <Kbd>Esc</Kbd>
-                </>
-              ))}
-            >
-              <Icon icon={LayoutGrid} />
-            </Button>
+            </div>
           </div>
-        </div>
-      )}
-    </Show>
-  );
+        )}
+      </Show>
+    );
+  };
 
   const Middle = () => (
     <Switch>
@@ -838,7 +873,7 @@ export function App() {
       }}
       class="size-12 shrink-0 rounded-lg bg-muted text-3xl aria-pressed:ring-2 aria-pressed:ring-primary aria-pressed:ring-inset"
     >
-      {get(p.side) === null ? "" : EMOJIS[get(p.side)!][1]}
+      {get(p.side) === null ? "" : CHARS[get(p.side)!]}
     </button>
   );
 
@@ -860,9 +895,7 @@ export function App() {
                 }}
                 class="size-12 shrink-0 rounded-lg bg-muted p-1"
               >
-                <Show when={result()}>
-                  {(c) => <img src={c().url} alt="" />}
-                </Show>
+                <Show when={result()}>{(c) => <img src={c()} alt="" />}</Show>
               </button>
               <div class="ml-auto">
                 <RandomButton />
@@ -898,7 +931,12 @@ export function App() {
           </main>
         </div>
       </Show>
-      <Toaster position="bottom-center" />
+      <Show when={ui()}>
+        {(m) => {
+          const Toaster = m().Toaster;
+          return <Toaster position="bottom-center" />;
+        }}
+      </Show>
       <TooltipProvider />
     </>
   );

@@ -1,7 +1,6 @@
 import { defineConfig, type Plugin } from "vite";
 import solid from "@solidjs/vite-plugin";
 import tailwindcss from "@tailwindcss/vite";
-import { cn } from "cn/vite";
 import fs from "node:fs";
 
 const data = JSON.parse(
@@ -9,9 +8,9 @@ const data = JSON.parse(
 );
 process.env.VITE_DATA_HASH = data.hash;
 
-function inlineAll(): Plugin {
+function inlineCss(): Plugin {
   return {
-    name: "inline-all",
+    name: "inline-css",
     apply: "build",
     enforce: "post",
     generateBundle(_, bundle) {
@@ -19,38 +18,44 @@ function inlineAll(): Plugin {
       if (!html || html.type !== "asset") return;
       let src = String(html.source);
       for (const [name, chunk] of Object.entries(bundle)) {
-        if (chunk.type === "chunk" && chunk.isEntry) {
-          const re = new RegExp(
-            `<script type="module" crossorigin src="[^"]*${name}"></script>`,
-          );
-          const code = chunk.code.replace(/<\/script/g, "<\\/script");
-          src = src.replace(re, () => `<script type="module">${code}</script>`);
-          delete bundle[name];
-        } else if (chunk.type === "asset" && name.endsWith(".css")) {
-          const re = new RegExp(
-            `<link rel="stylesheet" crossorigin href="[^"]*${name}">`,
-          );
-          src = src.replace(re, () => `<style>${String(chunk.source)}</style>`);
-          delete bundle[name];
-        }
+        if (chunk.type !== "asset" || !name.endsWith(".css")) continue;
+        const re = new RegExp(
+          `<link rel="stylesheet" crossorigin href="[^"]*${name}">`,
+        );
+        if (!re.test(src))
+          throw new Error(`stylesheet link for ${name} not found`);
+        src = src.replace(re, () => `<style>${String(chunk.source)}</style>`);
+        delete bundle[name];
       }
       html.source = src;
     },
   };
 }
 
+const LAZY_UI =
+  /\/src\/ui\/|\/node_modules\/(@kobalte|@solid-primitives|solid-sonner)\//;
+const STORE_FACADE = "\0lazy-ui-solid";
+
+function lazyStore(): Plugin {
+  return {
+    name: "lazy-store",
+    apply: "build",
+    enforce: "pre",
+    resolveId(source, importer) {
+      if (source === "solid-js" && importer && LAZY_UI.test(importer))
+        return STORE_FACADE;
+    },
+    load(id) {
+      if (id === STORE_FACADE)
+        return `export * from "solid-js";
+export { createStore, createProjection, createOptimisticStore } from "@solidjs/signals";`;
+    },
+  };
+}
+
 export default defineConfig({
   base: "./",
-  plugins: [
-    cn({
-      content: ["src/**/*.{ts,tsx}"],
-      out: "src/lib/cn-tables.ts",
-      css: "src/index.css",
-    }),
-    solid(),
-    tailwindcss(),
-    inlineAll(),
-  ],
+  plugins: [lazyStore(), solid(), tailwindcss(), inlineCss()],
   resolve: { alias: { "@": new URL("./src", import.meta.url).pathname } },
   build: {
     target: "es2022",

@@ -1,86 +1,134 @@
-import raw from "./data.json";
+import { emojis, hash } from "./data.json";
 
-export type Emoji = [string, string, string, number, number];
-
-export const EMOJIS = raw.emojis as Emoji[];
-export const CATS = raw.cats;
-const DATES = raw.dates;
-const HASH = raw.hash;
-
-export const INDEX = new Map(EMOJIS.map((e, i) => [e[0], i]));
-let HAY = EMOJIS.map((e) => `|${e[2].toLowerCase()}|`);
+const ENTRIES = emojis.split("|");
+export const COUNT = ENTRIES.length;
+export const CODES: string[] = new Array(COUNT);
+export const NAMES: string[] = new Array(COUNT);
+export const CHARS: string[] = new Array(COUNT);
+export const INDEX = new Map<string, number>();
+export const ALL: number[] = new Array(COUNT);
+const STRIP = (s: string) => s.replace(/[️\u{1f3fb}-\u{1f3ff}]/gu, "");
+const CHAR = new Map<string, number>();
+for (let i = 0; i < COUNT; i++) {
+  const entry = ENTRIES[i];
+  const cut = entry.indexOf(" ");
+  const code = entry.slice(0, cut);
+  const char = String.fromCodePoint(
+    ...code.split("-").map((h) => parseInt(h, 16)),
+  );
+  CODES[i] = code;
+  NAMES[i] = entry.slice(cut + 1);
+  CHARS[i] = char;
+  INDEX.set(code, i);
+  CHAR.set(STRIP(char), i);
+  ALL[i] = i;
+}
+let HAY = NAMES.map((n) => `|${n.toLowerCase()}|`);
 
 let kwPromise: Promise<void> | null = null;
 export function loadKeywords(): Promise<void> {
-  return (kwPromise ??= fetch(`d/${HASH}/k.json`)
+  return (kwPromise ??= fetch(`d/${hash}/k.json`)
     .then((r) => r.json() as Promise<string[]>)
     .then((kw) => {
-      HAY = EMOJIS.map((e, i) => `|${e[2].toLowerCase()}|${kw[i]}|`);
+      HAY = NAMES.map((n, i) => `|${n.toLowerCase()}|${kw[i]}|`);
     })
     .catch(() => {
       kwPromise = null;
     }));
 }
-const STRIP = (s: string) => s.replace(/[\ufe0f\u{1f3fb}-\u{1f3ff}]/gu, "");
-const CHAR = new Map(EMOJIS.map((e, i) => [STRIP(e[1]), i]));
-export const ALL = EMOJIS.map((_, i) => i);
-
-export const CAT_START: number[] = CATS.map((_, c) =>
-  EMOJIS.findIndex((e) => e[3] === c),
-);
-
-const u = (cp: string) => "u" + cp.split("-").join("-u");
-export function comboUrl(left: string, right: string, date: string) {
-  return `https://www.gstatic.com/android/keyboard/emojikitchen/${date}/${u(left)}/${u(left)}_${u(right)}.png`;
-}
 
 export const thumbUrl = (url: string, px: number) => `${url}=s${px}-rw`;
 export const fullUrl = (url: string) => url.replace(/=s\d+-rw$/, "");
 
-export type Combo = { p: number; url: string };
-export type Combos = { list: Combo[]; byPartner: Map<number, Combo> };
+const BASE = 48;
+const CELLS = COUNT * COUNT;
+let cells: Uint8Array | null = null;
+let pos: Uint16Array;
+let dates: string[];
 
-const cache = new Map<number, Promise<Combos>>();
-export const loaded = new Map<number, Combos>();
 declare global {
   interface Window {
-    __pre?: Record<string, Promise<number[] | null>>;
+    __m?: Promise<ArrayBuffer | null> | null;
   }
 }
 
-export function loadCombos(i: number): Promise<Combos> {
-  let p = cache.get(i);
-  if (p) return p;
-  const cp = EMOJIS[i][0];
-  const get = (): Promise<number[]> =>
-    fetch(`d/${HASH}/${cp}.json`).then((r) => {
-      if (!r.ok) throw new Error(String(r.status));
-      return r.json();
-    });
-  const pre = window.__pre?.[cp];
-  if (pre) delete window.__pre![cp];
-  const src = pre ? pre.then((arr) => arr ?? get(), get) : get();
-  p = src.then((arr) => {
-    const list: Combo[] = new Array(arr.length / 2);
-    const byPartner = new Map<number, Combo>();
-    for (let k = 0; k < arr.length; k += 2) {
-      const partner = arr[k],
-        v = arr[k + 1];
-      const date = DATES[v >> 1];
-      const [l, r] =
-        v & 1 ? [EMOJIS[partner][0], cp] : [cp, EMOJIS[partner][0]];
-      const c = { p: partner, url: comboUrl(l, r, date) };
-      list[k / 2] = c;
-      byPartner.set(partner, c);
-    }
-    const combos = { list, byPartner };
-    loaded.set(i, combos);
-    return combos;
+const fetchMatrix = (): Promise<ArrayBuffer> =>
+  fetch(`d/${hash}/m.txt`).then((r) => {
+    if (!r.ok) throw new Error(String(r.status));
+    return r.arrayBuffer();
   });
-  p.catch(() => cache.delete(i));
-  cache.set(i, p);
-  return p;
+
+let matrixPromise: Promise<void> | null = null;
+export function loadMatrix(): Promise<void> {
+  if (matrixPromise) return matrixPromise;
+  const pre = window.__m;
+  window.__m = null;
+  const src = pre ? pre.then((buf) => buf ?? fetchMatrix()) : fetchMatrix();
+  const p = src.then((buf) => {
+    const bytes = new Uint8Array(buf);
+    const tail = CELLS + COUNT * 2;
+    if (bytes.length <= tail) throw new Error("truncated");
+    pos = new Uint16Array(COUNT);
+    for (let i = 0; i < COUNT; i++)
+      pos[i] =
+        ((bytes[CELLS + i * 2] - BASE) << 6) |
+        (bytes[CELLS + i * 2 + 1] - BASE);
+    dates = new TextDecoder().decode(bytes.subarray(tail)).split(",");
+    cells = bytes;
+  });
+  p.catch(() => {
+    if (matrixPromise === p) matrixPromise = null;
+  });
+  return (matrixPromise = p);
 }
+
+const u = (cp: string) => "u" + cp.split("-").join("-u");
+const comboUrl = (left: number, right: number, cell: number) => {
+  const l = u(CODES[left]);
+  return `https://www.gstatic.com/android/keyboard/emojikitchen/${dates[cell - BASE - 1]}/${l}/${l}_${u(CODES[right])}.png`;
+};
+
+export type Combos = {
+  list: number[];
+  has: (partner: number) => boolean;
+  url: (partner: number) => string | undefined;
+};
+
+const KEEP = 16;
+const built = new Map<number, Combos>();
+
+export function combos(i: number): Combos | null {
+  const m = cells;
+  if (!m) return null;
+  let c = built.get(i);
+  if (c) {
+    built.delete(i);
+    built.set(i, c);
+    return c;
+  }
+  const row = pos[i] * COUNT;
+  const col = pos[i];
+  const has = (p: number) =>
+    m[row + pos[p]] !== BASE || m[pos[p] * COUNT + col] !== BASE;
+  const list: number[] = [];
+  for (let p = 0; p < COUNT; p++) if (has(p)) list.push(p);
+  c = {
+    list,
+    has,
+    url: (p) => {
+      const fwd = m[row + pos[p]];
+      if (fwd !== BASE) return comboUrl(i, p, fwd);
+      const rev = m[pos[p] * COUNT + col];
+      return rev !== BASE ? comboUrl(p, i, rev) : undefined;
+    },
+  };
+  built.set(i, c);
+  if (built.size > KEEP) built.delete(built.keys().next().value!);
+  return c;
+}
+
+export const loadCombos = (i: number): Promise<Combos> =>
+  loadMatrix().then(() => combos(i)!);
 
 export function searchEmoji(q: string, pool: number[]): number[] {
   q = q.trim().toLowerCase();
@@ -107,7 +155,7 @@ export function searchEmoji(q: string, pool: number[]): number[] {
       if (word && !wordHit(h, t)) word = false;
     }
     if (!sub) continue;
-    const name = EMOJIS[i][2].toLowerCase();
+    const name = NAMES[i].toLowerCase();
     buckets[
       !word
         ? 4
