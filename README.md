@@ -1,5 +1,7 @@
 # Better Emoji
 
+## [View the Website](https://emoji.bestcodes.dev)
+
 An Emoji Kitchen browser: pick two emoji and get Google's mashup of them.
 
 I made it because emojikitchen.dev loads really slowly on my phone. This version is one small HTML file on first load, fetches each emoji's mashup list only when you need it, and shows every mashup emojikitchen.dev does (~147k).
