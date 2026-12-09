@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>Better Emoji</title>
+    <meta
+      name="description"
+      content="Browse and copy every Emoji Kitchen mashup, instantly."
+    />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      name="theme-color"
+      content="#ffffff"
+      media="(prefers-color-scheme: light)"
+    />
+    <meta
+      name="theme-color"
+      content="#0a0a0a"
+      media="(prefers-color-scheme: dark)"
+    />
+    <link rel="preconnect" href="https://www.gstatic.com" crossorigin />
+    <link rel="icon" type="image/png" href="favicon.png" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+    <script>
+      (function () {
+        var m = matchMedia("(prefers-color-scheme: dark)");
+        var f = function () {
+          document.documentElement.classList.toggle("dark", m.matches);
+        };
+        f();
+        m.addEventListener("change", f);
+      })();
+      (function () {
+        var a = new URLSearchParams(location.search).get("a");
+        window.__pre = {};
+        if (a && /^[0-9a-f-]+$/.test(a))
+          window.__pre[a] = fetch("d/%VITE_DATA_HASH%/" + a + ".json").then(
+            function (r) {
+              return r.json();
+            },
+          );
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

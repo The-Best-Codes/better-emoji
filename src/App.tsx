@@ -1,0 +1,763 @@
+import type { JSX } from "@solidjs/web";
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  Match,
+  onSettled,
+  Show,
+  Switch,
+} from "solid-js";
+import {
+  ChevronDown,
+  Copy,
+  Dices,
+  Download,
+  LayoutGrid,
+  Link,
+  Share2,
+} from "lucide";
+import {
+  ALL,
+  EMOJIS,
+  INDEX,
+  loadCombos,
+  loaded,
+  loadKeywords,
+  searchEmoji,
+  type Combos,
+} from "./data";
+import {
+  SIZES,
+  canShareFiles,
+  copyImage,
+  copyText,
+  download,
+  share,
+  type Size,
+} from "./copy";
+import { Icon } from "@/lib/icon";
+import { Button } from "@/components/ui/button";
+import { ButtonGroup } from "@/components/ui/button-group";
+import { Input } from "@/components/ui/input";
+import { Kbd } from "@/components/ui/kbd";
+import { Toaster, toast } from "@/components/ui/sonner";
+import {
+  TooltipProvider,
+  hideTooltip,
+  showTooltip,
+  tooltip,
+} from "@/components/ui/tooltip";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+
+type Side = "l" | "r";
+const other = (s: Side): Side => (s === "l" ? "r" : "l");
+const name = (i: number) => EMOJIS[i][2];
+const title = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const sizeText = (s: Size) => (s ? `${s} px` : "Original");
+const fileName = (a: number, b: number) =>
+  `${name(a)}-${name(b)}`.replace(/[^a-z0-9]+/gi, "-").toLowerCase();
+const ls = {
+  get: (k: string) => {
+    try {
+      return localStorage.getItem(k);
+    } catch {
+      return null;
+    }
+  },
+  set: (k: string, v: string) => {
+    try {
+      localStorage.setItem(k, v);
+    } catch {}
+  },
+};
+
+function readUrl() {
+  const sp = new URLSearchParams(location.search);
+  return {
+    l: INDEX.get(sp.get("a") ?? "") ?? null,
+    r: INDEX.get(sp.get("b") ?? "") ?? null,
+  };
+}
+
+function media(q: string) {
+  const mq = matchMedia(q);
+  const [m, setM] = createSignal(mq.matches);
+  onSettled(() => {
+    const f = () => setM(mq.matches);
+    mq.addEventListener("change", f);
+    return () => mq.removeEventListener("change", f);
+  });
+  return m;
+}
+
+function VGrid(props: {
+  items: number[];
+  min: number;
+  gap: number;
+  pad: number;
+  label: string;
+  cell: (id: number) => JSX.Element;
+  onPick: (id: number) => void;
+  onHover?: (id: number, el: HTMLElement) => void;
+  reveal?: number | null;
+  resetKey?: unknown;
+  cols?: number;
+}) {
+  let scrollEl: HTMLDivElement | undefined;
+  const [width, setWidth] = createSignal(0);
+  const [height, setHeight] = createSignal(0);
+  const [scrollTop, setScrollTop] = createSignal(0);
+  onSettled(() => {
+    const ro = new ResizeObserver(() => {
+      setWidth(scrollEl!.clientWidth - props.pad * 2);
+      setHeight(scrollEl!.clientHeight);
+    });
+    ro.observe(scrollEl!);
+    return () => ro.disconnect();
+  });
+  const cols = createMemo(
+    () =>
+      props.cols ??
+      Math.max(1, Math.floor((width() + props.gap) / (props.min + props.gap))),
+  );
+  const cell = createMemo(() => (width() - props.gap * (cols() - 1)) / cols());
+  const step = () => cell() + props.gap;
+  const rowCount = () => Math.ceil(props.items.length / cols());
+  const total = () =>
+    rowCount() ? props.pad * 2 + rowCount() * step() - props.gap : 0;
+  const rows = createMemo(() => {
+    if (width() <= 0) return [];
+    const overscan = Math.ceil(400 / step());
+    const first = Math.max(
+      0,
+      Math.floor((scrollTop() - props.pad) / step()) - overscan,
+    );
+    const last = Math.min(
+      rowCount(),
+      Math.ceil((scrollTop() + height() - props.pad) / step()) + overscan,
+    );
+    return Array.from(
+      { length: Math.max(0, last - first) },
+      (_, k) => first + k,
+    );
+  });
+
+  createEffect(
+    () => (width() > 0 ? props.items.indexOf(props.reveal ?? -1) : -1),
+    (k) => {
+      if (k < 0 || !scrollEl) return;
+      const top = props.pad + Math.floor(k / cols()) * step();
+      const view = scrollEl.clientHeight;
+      if (top < scrollEl.scrollTop || top + cell() > scrollEl.scrollTop + view)
+        scrollEl.scrollTo({ top: top - (view - cell()) / 2 });
+    },
+  );
+  createEffect(
+    () => props.resetKey,
+    () => scrollEl?.scrollTo({ top: 0 }),
+    { defer: true },
+  );
+
+  const hitOf = (e: Event) => {
+    const el = (e.target as Element).closest<HTMLElement>("[data-id]");
+    return el ? { id: +el.dataset.id!, el } : null;
+  };
+  return (
+    <div
+      ref={(el) => (scrollEl = el)}
+      role="grid"
+      aria-label={props.label}
+      class="min-h-0 flex-1 overflow-y-auto overscroll-contain scrollbar-gutter-stable"
+      onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+      onClick={(e) => {
+        const hit = hitOf(e);
+        if (hit && hit.el.getAttribute("aria-disabled") !== "true") {
+          hideTooltip();
+          props.onPick(hit.id);
+        }
+      }}
+      onPointerOver={(e) => {
+        const hit = hitOf(e);
+        if (hit) props.onHover?.(hit.id, hit.el);
+      }}
+      onPointerLeave={hideTooltip}
+    >
+      <div class="relative" style={{ height: `${total()}px` }}>
+        <For each={rows()}>
+          {(r) => (
+            <div
+              role="row"
+              class="absolute grid"
+              style={{
+                top: `${props.pad + r * step()}px`,
+                left: `${props.pad}px`,
+                right: `${props.pad}px`,
+                height: `${cell()}px`,
+                "grid-template-columns": `repeat(${cols()}, minmax(0, 1fr))`,
+                "column-gap": `${props.gap}px`,
+                "--cell": `${cell()}px`,
+              }}
+            >
+              <For each={props.items.slice(r * cols(), r * cols() + cols())}>
+                {(id) => props.cell(id)}
+              </For>
+            </div>
+          )}
+        </For>
+      </div>
+    </div>
+  );
+}
+
+export function App() {
+  const init = readUrl();
+  const [left, setLeft] = createSignal<number | null>(init.l);
+  const [right, setRight] = createSignal<number | null>(
+    init.l === null ? null : init.r,
+  );
+  const [qL, setQL] = createSignal("");
+  const [qR, setQR] = createSignal("");
+  const [loads, setLoads] = createSignal(0);
+  const [kw, setKw] = createSignal(0);
+  const [size, setSizeSig] = createSignal<Size>(
+    (() => {
+      const raw = ls.get("size");
+      const s = raw === null ? NaN : Number(raw);
+      return (SIZES as readonly number[]).includes(s) ? (s as Size) : 128;
+    })(),
+  );
+  const setSize = (s: Size) => {
+    setSizeSig(s);
+    ls.set("size", String(s));
+  };
+  const wide = media("(min-width: 768px)");
+  const [mSide, setMSide] = createSignal<Side>(init.l === null ? "l" : "r");
+  const [mView, setMView] = createSignal<"pick" | "mix">(
+    init.l === null ? "pick" : "mix",
+  );
+  const shareOk = canShareFiles();
+  let leftSearch: HTMLInputElement | undefined;
+
+  const get = (s: Side) => (s === "l" ? left() : right());
+  const set = (s: Side, v: number | null) =>
+    s === "l" ? setLeft(v) : setRight(v);
+  const combosFor = (i: number | null): Combos | null => (
+    loads(),
+    i === null ? null : (loaded.get(i) ?? null)
+  );
+  const combosOf = (s: Side) => combosFor(get(s));
+
+  onSettled(() => {
+    const ric =
+      window.requestIdleCallback ?? ((f: () => void) => setTimeout(f, 200));
+    ric(() => loadKeywords().then(() => setKw(1)));
+  });
+
+  createEffect(
+    () => [left(), right()],
+    (ids) => {
+      for (const i of ids)
+        if (i !== null && !loaded.has(i))
+          loadCombos(i).then(
+            () => setLoads((n) => n + 1),
+            () => toast.error("Couldn't load mixes"),
+          );
+    },
+  );
+
+  createEffect(
+    () => [left(), right()] as const,
+    ([l, r]) => {
+      const sp = new URLSearchParams();
+      if (l !== null) sp.set("a", EMOJIS[l][0]);
+      if (r !== null) sp.set("b", EMOJIS[r][0]);
+      const s = sp.toString();
+      history.replaceState(null, "", s ? `?${s}` : location.pathname);
+      document.title =
+        l !== null && r !== null
+          ? `${EMOJIS[l][1]} + ${EMOJIS[r][1]} · Better Emoji`
+          : "Better Emoji";
+    },
+  );
+
+  const single = createMemo<Side | null>(() =>
+    left() !== null && right() === null
+      ? "l"
+      : right() !== null && left() === null
+        ? "r"
+        : null,
+  );
+  const result = createMemo(() => {
+    const l = left(),
+      r = right();
+    if (l === null || r === null) return null;
+    return (
+      combosFor(l)?.byPartner.get(r) ?? combosFor(r)?.byPartner.get(l) ?? null
+    );
+  });
+  const anchor = createMemo<Side | null>(
+    () => single() ?? (result() ? "l" : null),
+  );
+
+  const pick = (s: Side, i: number) => {
+    if (get(s) === i) {
+      set(s, null);
+      return;
+    }
+    set(s, i);
+    if (!wide()) {
+      setMView("mix");
+      if (get(other(s)) === null) setMSide(other(s));
+    }
+  };
+  const back = () => (right() !== null ? setRight(null) : setLeft(null));
+  const random = async () => {
+    const pool = EMOJIS.flatMap((e, i) => (e[4] ? [i] : []));
+    const a = pool[(Math.random() * pool.length) | 0];
+    const c = await loadCombos(a);
+    setLeft(a);
+    setRight(c.list[(Math.random() * c.list.length) | 0].p);
+    setMView("mix");
+  };
+
+  const doCopy = (url: string, s: Size = size()) => {
+    try {
+      copyImage(url, s).then(
+        () => toast.success("Copied"),
+        () =>
+          copyText(url).then(
+            () => toast("Copied link"),
+            () => toast.error("Clipboard blocked"),
+          ),
+      );
+    } catch {
+      copyText(url).then(
+        () => toast("Copied link"),
+        () => toast.error("Clipboard blocked"),
+      );
+    }
+  };
+  const doSave = (url: string, s: Size = size()) =>
+    download(url, s, fileName(left()!, right()!)).then(
+      () => toast.success("Saved"),
+      () => toast.error("Couldn't save"),
+    );
+  const copyLink = (text: string, msg: string) =>
+    copyText(text).then(
+      () => toast.success(msg),
+      () => toast.error("Clipboard blocked"),
+    );
+
+  onSettled(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      if (
+        e.defaultPrevented ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        target.closest("[role=menu]")
+      )
+        return;
+      const typing = target.tagName === "INPUT";
+      if (e.key === "Escape") {
+        if (typing) {
+          const input = target as HTMLInputElement;
+          if (input.value) {
+            input.value = "";
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+            return;
+          }
+          input.blur();
+        }
+        back();
+        return;
+      }
+      if (typing) return;
+      const a = anchor();
+      if ((e.key === "ArrowRight" || e.key === "ArrowLeft") && a) {
+        const list = combosOf(a)?.list;
+        if (!list?.length) return;
+        e.preventDefault();
+        const s = other(a);
+        const cur = list.findIndex((x) => x.p === get(s));
+        const n =
+          cur < 0
+            ? 0
+            : (cur + (e.key === "ArrowRight" ? 1 : -1) + list.length) %
+              list.length;
+        set(s, list[n].p);
+      } else if (e.key === "/") {
+        e.preventDefault();
+        leftSearch?.focus();
+      } else if (e.key === "r") random();
+      else if (e.key === "c" && result()) doCopy(result()!.url);
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  });
+
+  const Picker = (p: { side: Side }) => {
+    const q = () => (p.side === "l" ? qL() : qR());
+    const list = createMemo(() => (kw(), searchEmoji(q(), ALL)));
+    const blocked = (i: number) => {
+      const oc = combosOf(other(p.side));
+      return get(other(p.side)) !== null && oc !== null && !oc.byPartner.has(i);
+    };
+    return (
+      <section
+        aria-label={p.side === "l" ? "First emoji" : "Second emoji"}
+        class="flex min-h-0 flex-1 flex-col"
+      >
+        <div class="p-2">
+          <Input
+            ref={(el) => {
+              if (p.side === "l") leftSearch = el;
+            }}
+            type="search"
+            placeholder="Search"
+            aria-label="Search emoji"
+            autocomplete="off"
+            value={q()}
+            onInput={(e) =>
+              (p.side === "l" ? setQL : setQR)(e.currentTarget.value)
+            }
+          />
+        </div>
+        <Show when={list().length}>
+          <VGrid
+            label="Emoji"
+            items={list()}
+            resetKey={q()}
+            min={wide() ? 52 : 48}
+            gap={2}
+            pad={8}
+            reveal={get(p.side)}
+            onPick={(i) => pick(p.side, i)}
+            onHover={(i, el) => {
+              loadCombos(i);
+              showTooltip(el, () => title(name(i)), "top", 500);
+            }}
+            cell={(i) => (
+              <button
+                data-id={i}
+                aria-label={name(i)}
+                aria-pressed={get(p.side) === i ? "true" : "false"}
+                aria-disabled={blocked(i) ? "true" : "false"}
+                tabindex={blocked(i) ? -1 : 0}
+                class="rounded-lg text-[calc(var(--cell)*0.6)] hover:bg-muted aria-disabled:opacity-20 aria-pressed:ring-2 aria-pressed:ring-ring aria-pressed:ring-inset"
+              >
+                {EMOJIS[i][1]}
+              </button>
+            )}
+          />
+        </Show>
+      </section>
+    );
+  };
+
+  const MixGrid = (p: { side: Side }) => {
+    const combos = () => combosOf(p.side);
+    const ids = createMemo(() => combos()?.list.map((c) => c.p) ?? []);
+    return (
+      <Show when={combos()}>
+        {(c) => (
+          <VGrid
+            label="Mixes"
+            items={ids()}
+            resetKey={get(p.side)}
+            min={104}
+            cols={wide() ? 3 : undefined}
+            gap={wide() ? 12 : 8}
+            pad={wide() ? 12 : 8}
+            reveal={get(other(p.side))}
+            onPick={(partner) => {
+              set(other(p.side), partner);
+            }}
+            onHover={(partner, el) =>
+              showTooltip(
+                el,
+                () => `${title(name(get(p.side)!))} + ${name(partner)}`,
+                "top",
+                500,
+              )
+            }
+            cell={(partner) => (
+              <button
+                data-id={partner}
+                aria-label={`${name(get(p.side)!)} + ${name(partner)}`}
+                class="rounded-xl p-[6%] hover:bg-muted"
+              >
+                <img
+                  src={c().byPartner.get(partner)!.url}
+                  alt=""
+                  class="size-full"
+                />
+              </button>
+            )}
+          />
+        )}
+      </Show>
+    );
+  };
+
+  const SizeItems = () => (
+    <For each={SIZES as unknown as Size[]}>
+      {(s) => (
+        <DropdownMenuRadioItem value={String(s)}>
+          {sizeText(s)}
+        </DropdownMenuRadioItem>
+      )}
+    </For>
+  );
+
+  const Result = () => (
+    <Show when={result()}>
+      {(c) => (
+        <div class="flex min-h-0 flex-1 flex-col items-center justify-center gap-6 p-4">
+          <img
+            src={c().url}
+            alt={`${name(left()!)} + ${name(right()!)}`}
+            draggable="true"
+            class="aspect-square w-full max-w-[min(26rem,55dvh)]"
+          />
+          <div class="flex flex-wrap items-center justify-center gap-2">
+            <ButtonGroup>
+              <Button
+                size="lg"
+                onClick={() => doCopy(c().url)}
+                ref={tooltip(() => (
+                  <>
+                    Copy {sizeText(size())} <Kbd>C</Kbd>
+                  </>
+                ))}
+              >
+                <Icon icon={Copy} data-icon="inline-start" /> Copy
+              </Button>
+              <DropdownMenu placement="top-end" gutter={6}>
+                <DropdownMenuTrigger
+                  as={Button}
+                  size="icon-lg"
+                  aria-label="Copy options"
+                >
+                  <Icon icon={ChevronDown} />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent>
+                  <DropdownMenuRadioGroup
+                    value={String(size())}
+                    onChange={(v: string) => {
+                      setSize(+v as Size);
+                      doCopy(c().url, +v as Size);
+                    }}
+                  >
+                    <SizeItems />
+                  </DropdownMenuRadioGroup>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    onSelect={() => copyLink(c().url, "Copied image link")}
+                  >
+                    <Icon icon={Link} /> Copy image link
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => copyLink(location.href, "Copied page link")}
+                  >
+                    <Icon icon={Link} /> Copy page link
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </ButtonGroup>
+            <ButtonGroup>
+              <Button
+                variant="outline"
+                size="lg"
+                onClick={() => doSave(c().url)}
+                ref={tooltip(() => `Save ${sizeText(size())}`)}
+              >
+                <Icon icon={Download} data-icon="inline-start" /> Save
+              </Button>
+              <DropdownMenu placement="top-end" gutter={6}>
+                <DropdownMenuTrigger
+                  as={Button}
+                  variant="outline"
+                  size="icon-lg"
+                  aria-label="Save options"
+                >
+                  <Icon icon={ChevronDown} />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent>
+                  <DropdownMenuRadioGroup
+                    value={String(size())}
+                    onChange={(v: string) => {
+                      setSize(+v as Size);
+                      doSave(c().url, +v as Size);
+                    }}
+                  >
+                    <SizeItems />
+                  </DropdownMenuRadioGroup>
+                  <Show when={shareOk}>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      onSelect={() =>
+                        share(
+                          c().url,
+                          size(),
+                          fileName(left()!, right()!),
+                        ).catch(() => {})
+                      }
+                    >
+                      <Icon icon={Share2} /> Share…
+                    </DropdownMenuItem>
+                  </Show>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </ButtonGroup>
+            <Button
+              variant="ghost"
+              size="icon-lg"
+              aria-label="All mixes"
+              onClick={back}
+              ref={tooltip(() => (
+                <>
+                  All mixes <Kbd>Esc</Kbd>
+                </>
+              ))}
+            >
+              <Icon icon={LayoutGrid} />
+            </Button>
+          </div>
+        </div>
+      )}
+    </Show>
+  );
+
+  const Middle = () => (
+    <Switch>
+      <Match when={result()}>
+        <Result />
+      </Match>
+      <Match when={single()}>{(s) => <MixGrid side={s()} />}</Match>
+      <Match when={left() !== null && right() !== null}>
+        <div class="grid flex-1 place-items-center text-7xl">🤷</div>
+      </Match>
+      <Match when={true}>
+        <div class="grid flex-1 place-items-center">
+          <Button variant="outline" size="lg" onClick={random}>
+            <Icon icon={Dices} data-icon="inline-start" /> Random
+          </Button>
+        </div>
+      </Match>
+    </Switch>
+  );
+
+  const RandomButton = () => (
+    <Button
+      variant="ghost"
+      size="icon-lg"
+      aria-label="Random mix"
+      onClick={random}
+      ref={tooltip(
+        () => (
+          <>
+            Random <Kbd>R</Kbd>
+          </>
+        ),
+        "bottom",
+      )}
+    >
+      <Icon icon={Dices} />
+    </Button>
+  );
+
+  const Slot = (p: { side: Side }) => (
+    <button
+      aria-label={p.side === "l" ? "First emoji" : "Second emoji"}
+      aria-pressed={mView() === "pick" && mSide() === p.side ? "true" : "false"}
+      onClick={() => {
+        if (
+          mView() === "pick" &&
+          mSide() === p.side &&
+          (left() !== null || right() !== null)
+        )
+          setMView("mix");
+        else {
+          setMSide(p.side);
+          setMView("pick");
+        }
+      }}
+      class="size-12 shrink-0 rounded-lg bg-muted text-3xl aria-pressed:ring-2 aria-pressed:ring-primary aria-pressed:ring-inset"
+    >
+      {get(p.side) === null ? "" : EMOJIS[get(p.side)!][1]}
+    </button>
+  );
+
+  return (
+    <>
+      <Show
+        when={wide()}
+        fallback={
+          <div class="flex h-dvh flex-col">
+            <header class="flex items-center gap-2 border-b px-3 py-2">
+              <Slot side="l" />
+              <span class="text-lg text-muted-foreground">+</span>
+              <Slot side="r" />
+              <span class="text-lg text-muted-foreground">=</span>
+              <button
+                aria-label="Mix"
+                onClick={() => {
+                  if (left() !== null || right() !== null) setMView("mix");
+                }}
+                class="size-12 shrink-0 rounded-lg bg-muted p-1"
+              >
+                <Show when={result()}>
+                  {(c) => <img src={c().url} alt="" />}
+                </Show>
+              </button>
+              <div class="ml-auto">
+                <RandomButton />
+              </div>
+            </header>
+            <main class="flex min-h-0 flex-1 flex-col pb-[env(safe-area-inset-bottom)]">
+              <Show when={mView() === "pick"} fallback={<Middle />}>
+                <Show when={mSide() === "l"} fallback={<Picker side="r" />}>
+                  <Picker side="l" />
+                </Show>
+              </Show>
+            </main>
+          </div>
+        }
+      >
+        <div class="flex h-dvh flex-col">
+          <header class="flex h-14 shrink-0 items-center justify-between px-4">
+            <a href="./" class="flex items-center gap-2 font-semibold">
+              <img src="favicon.png" alt="" class="size-7" /> Better Emoji
+            </a>
+            <RandomButton />
+          </header>
+          <main class="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_minmax(0,1fr)] gap-3 px-3 pb-3">
+            <div class="flex min-h-0 flex-col overflow-hidden rounded-xl border bg-card">
+              <Picker side="l" />
+            </div>
+            <div class="flex min-h-0 flex-col overflow-hidden rounded-xl border bg-card">
+              <Middle />
+            </div>
+            <div class="flex min-h-0 flex-col overflow-hidden rounded-xl border bg-card">
+              <Picker side="r" />
+            </div>
+          </main>
+        </div>
+      </Show>
+      <Toaster />
+      <TooltipProvider />
+    </>
+  );
+}
