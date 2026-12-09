@@ -84,7 +84,7 @@ export function TooltipProvider() {
               <span
                 data-side={side()}
                 style={{ left: `${arrowX() - 5}px` }}
-                class="absolute z-50 size-2.5 translate-y-[calc(-50%-2px)] rotate-45 rounded-[2px] bg-foreground fill-foreground data-[side=bottom]:top-1 data-[side=top]:-bottom-2.5"
+                class="absolute z-50 size-2.5 translate-y-[calc(-50%-2px)] rotate-45 rounded-xs bg-foreground fill-foreground data-[side=bottom]:top-1 data-[side=top]:-bottom-2.5"
               />
             </div>
           </div>
