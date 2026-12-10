@@ -21,6 +21,7 @@ import {
 } from "lucide";
 import {
   ALL,
+  artUrl,
   CHARS,
   CODES,
   INDEX,
@@ -86,6 +87,37 @@ function readUrl() {
 }
 
 let randomPool: number[] | null = null;
+const [artReady, setArtReady] = createSignal(false);
+const artLoaded = new Set<number>();
+
+function Emoji(props: { id: number }) {
+  const cached = artLoaded.has(props.id);
+  const [shown, setShown] = createSignal(cached);
+  return (
+    <span
+      data-fade={cached ? undefined : ""}
+      class="relative grid size-full place-items-center data-fade:animate-in data-fade:duration-150 data-fade:fade-in-0"
+    >
+      <span data-shown={shown() ? "" : undefined} class="data-shown:invisible">
+        {CHARS[props.id]}
+      </span>
+      <Show when={artReady()}>
+        <img
+          src={artUrl(props.id)}
+          alt=""
+          draggable={false}
+          fetchpriority="low"
+          onLoad={() => {
+            artLoaded.add(props.id);
+            setShown(true);
+          }}
+          data-shown={shown() ? "" : undefined}
+          class="pointer-events-none invisible absolute size-[1em] data-shown:visible"
+        />
+      </Show>
+    </span>
+  );
+}
 const idle = (f: () => void) =>
   "requestIdleCallback" in window
     ? requestIdleCallback(f, { timeout: 1000 })
@@ -277,8 +309,11 @@ export function App() {
 
   onSettled(() => {
     loadMatrix().then(
-      () => setLoads((n) => n + 1),
-      () => {},
+      () => {
+        setLoads((n) => n + 1);
+        setArtReady(true);
+      },
+      () => setArtReady(true),
     );
     idle(() => {
       loadUi().catch(() => {});
@@ -563,7 +598,7 @@ export function App() {
                 tabindex={blocked(i) ? -1 : 0}
                 class="rounded-lg text-[calc(var(--cell)*0.6)] hover:bg-muted aria-disabled:opacity-20 aria-pressed:ring-2 aria-pressed:ring-ring aria-pressed:ring-inset"
               >
-                {CHARS[i]}
+                <Emoji id={i} />
               </button>
             )}
           />
@@ -874,7 +909,9 @@ export function App() {
       }}
       class="size-12 shrink-0 rounded-lg bg-muted text-3xl aria-pressed:ring-2 aria-pressed:ring-primary aria-pressed:ring-inset"
     >
-      {get(p.side) === null ? "" : CHARS[get(p.side)!]}
+      <Show keyed when={get(p.side)}>
+        {(i) => <Emoji id={i} />}
+      </Show>
     </button>
   );
 

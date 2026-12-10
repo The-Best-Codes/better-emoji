@@ -46,6 +46,11 @@ export function loadKeywords(): Promise<void> {
     }));
 }
 
+export const artUrl = (i: number) =>
+  `https://fonts.gstatic.com/s/e/notoemoji/latest/${CODES[i]
+    .split("-")
+    .map((h) => h.padStart(4, "0"))
+    .join("_")}/emoji.svg`;
 export const thumbUrl = (url: string, px: number) => `${url}=s${px}-rw`;
 export const fullUrl = (url: string) => url.replace(/=s\d+-rw$/, "");
 
