@@ -2,11 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import {
-  codeCells,
-  codeTables,
-  decodeMashups,
-  storedPositions,
-} from "../src/mashups.ts";
+  cellIndex,
+  pairing,
+  parseMatrix,
+  triangleSize,
+} from "../src/matrix.ts";
 
 const SRC_URL =
   "https://raw.githubusercontent.com/xsalazar/emoji-kitchen-backend/main/app/metadata.json";
@@ -89,126 +89,57 @@ const emojis = list
   })
   .join(SEP);
 
-if (dates.length > 62 || N >= 64 * 64)
+if (2 * dates.length + 1 > 255 || N > 65535)
   throw new Error("matrix encoding overflow");
-const firstDateByEmoji = new Uint8Array(N).fill(dates.length + 1);
+const firstDate = new Array(N).fill(Infinity);
 perEmoji.forEach((arr, i) => {
   for (let k = 1; k < arr.length; k += 2)
-    firstDateByEmoji[i] = Math.min(firstDateByEmoji[i], 1 + (arr[k] >> 1));
+    firstDate[i] = Math.min(firstDate[i], arr[k] >> 1);
 });
-const pos = storedPositions(firstDateByEmoji);
+const order = list
+  .map((_, i) => i)
+  .sort((a, b) => firstDate[a] - firstDate[b] || a - b);
+const pos = new Array(N);
+order.forEach((i, k) => (pos[i] = k));
 
-const matrix = new Uint8Array(N * N);
+const cells = Buffer.alloc(triangleSize(N));
+const pairs = new Set();
 perEmoji.forEach((arr, i) => {
   for (let k = 0; k < arr.length; k += 2) {
     const p = arr[k];
     const v = arr[k + 1];
     const [l, r] = v & 1 ? [p, i] : [i, p];
-    const at = pos[l] * N + pos[r];
-    const cell = 1 + (v >> 1);
-    if (matrix[at] && matrix[at] !== cell)
+    const at = cellIndex(pos[l], pos[r]);
+    const cell = 2 * (1 + (v >> 1)) + (pos[l] >= pos[r] ? 0 : 1);
+    if (cells[at] && cells[at] !== cell)
       throw new Error(`conflicting mashup ${l}/${r}`);
-    if (l !== r && matrix[pos[r] * N + pos[l]])
-      throw new Error(`two-way mashup ${l}/${r}`);
-    matrix[at] = cell;
+    cells[at] = cell;
+    pairs.add(at);
   }
 });
+const packed = Buffer.concat([
+  cells,
+  Buffer.from(pos.flatMap((v) => [v >> 8, v & 255])),
+  Buffer.from(dates.join(",")),
+]);
 
-const dated = new Uint8Array(N * N);
-const leftward = new Uint8Array(N * N);
-for (let a = 0; a < N; a++)
-  for (let b = 0; b < N; b++) {
-    const cell = matrix[a * N + b];
-    if (!cell) continue;
-    dated[a * N + b] = dated[b * N + a] = cell;
-    leftward[a * N + b] = 1;
-  }
-
-const ref1 = new Int32Array(N).fill(-1);
-const ref2 = new Int32Array(N).fill(-1);
-const mostSimilar = (a, skip, counts) => {
-  let best = -1;
-  let bestScore = -1;
-  for (let r = 0; r < a; r++) {
-    if (r === skip) continue;
-    let score = 0;
-    for (let b = 0; b < N; b++)
-      if (counts[b] && dated[a * N + b] === dated[r * N + b]) score++;
-    if (score > bestScore) {
-      bestScore = score;
-      best = r;
-    }
-  }
-  return best;
-};
-for (let a = 1; a < N; a++) {
-  ref1[a] = mostSimilar(a, -1, new Uint8Array(N).fill(1));
-  if (a === 1) continue;
-  const unmatched = new Uint8Array(N);
-  for (let b = 0; b < N; b++)
-    unmatched[b] = dated[a * N + b] !== dated[ref1[a] * N + b] ? 1 : 0;
-  ref2[a] = mostSimilar(a, ref1[a], unmatched);
-}
-
-class BitWriter {
-  low = 0;
-  high = 0xffffffff;
-  bytes = [];
-
-  bit(probability, value) {
-    const split =
-      this.low + Math.floor((this.high - this.low) / 4096) * probability;
-    if (value) this.high = split;
-    else this.low = split + 1;
-    while (((this.low ^ this.high) & 0xff000000) === 0) {
-      this.bytes.push(this.high >>> 24);
-      this.low = (this.low << 8) >>> 0;
-      this.high = ((this.high << 8) | 255) >>> 0;
-    }
-    return value;
-  }
-
-  finish() {
-    for (let shift = 24; shift >= 0; shift -= 8)
-      this.bytes.push((this.low >>> shift) & 255);
-    return this.bytes;
-  }
-}
-
-const header = [dates.length];
-let previousDate = 0;
-for (const date of dates) {
-  if (!/^\d{8}$/.test(date)) throw new Error(`unencodable date ${date}`);
-  let delta = Number(date) - previousDate;
-  previousDate = Number(date);
-  for (; delta >= 128; delta = Math.floor(delta / 128))
-    header.push(128 | (delta % 128));
-  header.push(delta);
-}
-const firstDate = new Uint8Array(N);
-pos.forEach((at, i) => (firstDate[at] = firstDateByEmoji[i]));
-const writer = new BitWriter();
-codeTables(writer, N, firstDateByEmoji.slice(), ref1, ref2, true);
-codeCells(
-  writer,
+const parsed = parseMatrix(
+  packed.buffer.slice(packed.byteOffset, packed.byteOffset + packed.length),
   N,
-  dates.length,
-  firstDate,
-  ref1,
-  ref2,
-  dated,
-  leftward,
-  true,
 );
-const packed = Uint8Array.from([...header, ...writer.finish()]);
-
-const decoded = decodeMashups(packed, N);
-if (
-  decoded.dates.join() !== dates.join() ||
-  decoded.positions.some((at, i) => at !== pos[i]) ||
-  decoded.cells.some((cell, i) => cell !== matrix[i])
-)
-  throw new Error("mashup matrix does not round-trip");
+const roundTrips =
+  parsed.dates.join() === dates.join() &&
+  parsed.positions.every((at, i) => at === pos[i]) &&
+  parsed.cells.reduce((n, v) => n + (v ? 1 : 0), 0) === pairs.size &&
+  perEmoji.every((arr, i) => {
+    for (let k = 0; k < arr.length; k += 2) {
+      const date = 1 + (arr[k + 1] >> 1);
+      const left = arr[k + 1] & 1 ? -date : date;
+      if (pairing(parsed.cells, pos[i], pos[arr[k]]) !== left) return false;
+    }
+    return true;
+  });
+if (!roundTrips) throw new Error("mashup matrix does not round-trip");
 
 const OWN_NAME = "~";
 const keywordSets = list.map((e) => {
@@ -241,7 +172,7 @@ const keywords = keywordSets
 
 const hash = crypto
   .createHash("sha1")
-  .update(JSON.stringify(["m3", emojis, keywords]))
+  .update(JSON.stringify(["m4", emojis, keywords]))
   .update(packed)
   .digest("hex")
   .slice(0, 10);
@@ -255,7 +186,7 @@ const outDir = path.join(root, "public", "d");
 fs.rmSync(outDir, { recursive: true, force: true });
 fs.mkdirSync(path.join(outDir, hash), { recursive: true });
 fs.writeFileSync(path.join(outDir, hash, "k.txt"), keywords);
-fs.writeFileSync(path.join(outDir, hash, "m.bin"), packed);
+fs.writeFileSync(path.join(outDir, hash, "m.txt"), packed);
 console.log(
   `emojis=${N} dates=${dates.length} hash=${hash} matrixBytes=${packed.length} keywordBytes=${Buffer.byteLength(keywords)}`,
 );

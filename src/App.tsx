@@ -27,6 +27,7 @@ import {
   NAMES,
   combos,
   fullUrl,
+  hasMashups,
   loadCombos,
   loadKeywords,
   loadMatrix,
@@ -420,7 +421,7 @@ export function App() {
   const random = async () => {
     try {
       await loadMatrix();
-      const pool = (randomPool ??= ALL.filter((i) => combos(i)!.list.length));
+      const pool = (randomPool ??= ALL.filter(hasMashups));
       const a = pool[(Math.random() * pool.length) | 0];
       const c = await loadCombos(a);
       setLeft(a);

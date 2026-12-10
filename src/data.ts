@@ -1,5 +1,5 @@
 import { emojis, hash } from "./data.json";
-import type { Mashups } from "./mashups";
+import { pairing, parseMatrix } from "./matrix";
 
 const ENTRIES = emojis.split("|");
 export const COUNT = ENTRIES.length;
@@ -60,25 +60,9 @@ declare global {
 }
 
 const fetchMatrix = (): Promise<ArrayBuffer> =>
-  fetch(`d/${hash}/m.bin`).then((r) => {
+  fetch(`d/${hash}/m.txt`).then((r) => {
     if (!r.ok) throw new Error(String(r.status));
     return r.arrayBuffer();
-  });
-
-const decodeOffThread = (bytes: ArrayBuffer): Promise<Mashups> =>
-  new Promise((resolve, reject) => {
-    const worker = new Worker(new URL("./mashups.worker.ts", import.meta.url), {
-      type: "module",
-    });
-    worker.onmessage = (event: MessageEvent<Mashups>) => {
-      worker.terminate();
-      resolve(event.data);
-    };
-    worker.onerror = () => {
-      worker.terminate();
-      reject(new Error("decode failed"));
-    };
-    worker.postMessage({ bytes, count: COUNT }, [bytes]);
   });
 
 let matrixPromise: Promise<void> | null = null;
@@ -87,10 +71,11 @@ export function loadMatrix(): Promise<void> {
   const pre = window.__m;
   window.__m = null;
   const src = pre ? pre.then((buf) => buf ?? fetchMatrix()) : fetchMatrix();
-  const p = src.then(decodeOffThread).then((decoded) => {
-    pos = decoded.positions;
-    dates = decoded.dates;
-    cells = decoded.cells;
+  const p = src.then((buf) => {
+    const matrix = parseMatrix(buf, COUNT);
+    pos = matrix.positions;
+    dates = matrix.dates;
+    cells = matrix.cells;
   });
   p.catch(() => {
     if (matrixPromise === p) matrixPromise = null;
@@ -122,25 +107,29 @@ export function combos(i: number): Combos | null {
     built.set(i, c);
     return c;
   }
-  const row = pos[i] * COUNT;
-  const col = pos[i];
-  const has = (p: number) =>
-    m[row + pos[p]] !== 0 || m[pos[p] * COUNT + col] !== 0;
+  const at = pos[i];
+  const has = (p: number) => pairing(m, at, pos[p]) !== 0;
   const list: number[] = [];
   for (let p = 0; p < COUNT; p++) if (has(p)) list.push(p);
   c = {
     list,
     has,
     url: (p) => {
-      const fwd = m[row + pos[p]];
-      if (fwd) return comboUrl(i, p, fwd);
-      const rev = m[pos[p] * COUNT + col];
-      return rev ? comboUrl(p, i, rev) : undefined;
+      const date = pairing(m, at, pos[p]);
+      if (date > 0) return comboUrl(i, p, date);
+      return date < 0 ? comboUrl(p, i, -date) : undefined;
     },
   };
   built.set(i, c);
   if (built.size > KEEP) built.delete(built.keys().next().value!);
   return c;
+}
+
+export function hasMashups(i: number): boolean {
+  const m = cells;
+  if (!m) return false;
+  for (let y = 0; y < COUNT; y++) if (pairing(m, pos[i], y)) return true;
+  return false;
 }
 
 export const loadCombos = (i: number): Promise<Combos> =>

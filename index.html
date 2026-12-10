@@ -34,7 +34,7 @@
         f();
         m.addEventListener("change", f);
       })();
-      window.__m = fetch("d/%VITE_DATA_HASH%/m.bin")
+      window.__m = fetch("d/%VITE_DATA_HASH%/m.txt")
         .then(function (r) {
           return r.ok ? r.arrayBuffer() : null;
         })
