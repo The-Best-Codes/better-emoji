@@ -1,4 +1,5 @@
 import { emojis, hash } from "./data.json";
+import type { Mashups } from "./mashups";
 
 const ENTRIES = emojis.split("|");
 export const COUNT = ENTRIES.length;
@@ -27,10 +28,18 @@ let HAY = NAMES.map((n) => `|${n.toLowerCase()}|`);
 
 let kwPromise: Promise<void> | null = null;
 export function loadKeywords(): Promise<void> {
-  return (kwPromise ??= fetch(`d/${hash}/k.json`)
-    .then((r) => r.json() as Promise<string[]>)
-    .then((kw) => {
-      HAY = NAMES.map((n, i) => `|${n.toLowerCase()}|${kw[i]}|`);
+  return (kwPromise ??= fetch(`d/${hash}/k.txt`)
+    .then((r) => {
+      if (!r.ok) throw new Error(String(r.status));
+      return r.text();
+    })
+    .then((text) => {
+      const kw = text.split("\n");
+      if (kw.length !== COUNT) throw new Error("truncated");
+      HAY = NAMES.map((n, i) => {
+        const name = n.toLowerCase();
+        return `|${name}|${kw[i].replaceAll("~", name)}|`;
+      });
     })
     .catch(() => {
       kwPromise = null;
@@ -40,8 +49,6 @@ export function loadKeywords(): Promise<void> {
 export const thumbUrl = (url: string, px: number) => `${url}=s${px}-rw`;
 export const fullUrl = (url: string) => url.replace(/=s\d+-rw$/, "");
 
-const BASE = 48;
-const CELLS = COUNT * COUNT;
 let cells: Uint8Array | null = null;
 let pos: Uint16Array;
 let dates: string[];
@@ -53,9 +60,25 @@ declare global {
 }
 
 const fetchMatrix = (): Promise<ArrayBuffer> =>
-  fetch(`d/${hash}/m.txt`).then((r) => {
+  fetch(`d/${hash}/m.bin`).then((r) => {
     if (!r.ok) throw new Error(String(r.status));
     return r.arrayBuffer();
+  });
+
+const decodeOffThread = (bytes: ArrayBuffer): Promise<Mashups> =>
+  new Promise((resolve, reject) => {
+    const worker = new Worker(new URL("./mashups.worker.ts", import.meta.url), {
+      type: "module",
+    });
+    worker.onmessage = (event: MessageEvent<Mashups>) => {
+      worker.terminate();
+      resolve(event.data);
+    };
+    worker.onerror = () => {
+      worker.terminate();
+      reject(new Error("decode failed"));
+    };
+    worker.postMessage({ bytes, count: COUNT }, [bytes]);
   });
 
 let matrixPromise: Promise<void> | null = null;
@@ -64,17 +87,10 @@ export function loadMatrix(): Promise<void> {
   const pre = window.__m;
   window.__m = null;
   const src = pre ? pre.then((buf) => buf ?? fetchMatrix()) : fetchMatrix();
-  const p = src.then((buf) => {
-    const bytes = new Uint8Array(buf);
-    const tail = CELLS + COUNT * 2;
-    if (bytes.length <= tail) throw new Error("truncated");
-    pos = new Uint16Array(COUNT);
-    for (let i = 0; i < COUNT; i++)
-      pos[i] =
-        ((bytes[CELLS + i * 2] - BASE) << 6) |
-        (bytes[CELLS + i * 2 + 1] - BASE);
-    dates = new TextDecoder().decode(bytes.subarray(tail)).split(",");
-    cells = bytes;
+  const p = src.then(decodeOffThread).then((decoded) => {
+    pos = decoded.positions;
+    dates = decoded.dates;
+    cells = decoded.cells;
   });
   p.catch(() => {
     if (matrixPromise === p) matrixPromise = null;
@@ -85,7 +101,7 @@ export function loadMatrix(): Promise<void> {
 const u = (cp: string) => "u" + cp.split("-").join("-u");
 const comboUrl = (left: number, right: number, cell: number) => {
   const l = u(CODES[left]);
-  return `https://www.gstatic.com/android/keyboard/emojikitchen/${dates[cell - BASE - 1]}/${l}/${l}_${u(CODES[right])}.png`;
+  return `https://www.gstatic.com/android/keyboard/emojikitchen/${dates[cell - 1]}/${l}/${l}_${u(CODES[right])}.png`;
 };
 
 export type Combos = {
@@ -109,7 +125,7 @@ export function combos(i: number): Combos | null {
   const row = pos[i] * COUNT;
   const col = pos[i];
   const has = (p: number) =>
-    m[row + pos[p]] !== BASE || m[pos[p] * COUNT + col] !== BASE;
+    m[row + pos[p]] !== 0 || m[pos[p] * COUNT + col] !== 0;
   const list: number[] = [];
   for (let p = 0; p < COUNT; p++) if (has(p)) list.push(p);
   c = {
@@ -117,9 +133,9 @@ export function combos(i: number): Combos | null {
     has,
     url: (p) => {
       const fwd = m[row + pos[p]];
-      if (fwd !== BASE) return comboUrl(i, p, fwd);
+      if (fwd) return comboUrl(i, p, fwd);
       const rev = m[pos[p] * COUNT + col];
-      return rev !== BASE ? comboUrl(p, i, rev) : undefined;
+      return rev ? comboUrl(p, i, rev) : undefined;
     },
   };
   built.set(i, c);
