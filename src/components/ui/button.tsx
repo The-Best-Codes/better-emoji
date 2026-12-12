@@ -24,19 +24,21 @@ type ButtonProps = ComponentProps<"button"> & {
   size: keyof typeof sizes;
 };
 
+const buttonClass = (
+  variant: keyof typeof variants | undefined,
+  size: keyof typeof sizes,
+) => `${base} ${variants[variant ?? "default"]} ${sizes[size]}`;
+
 function Button(props: ButtonProps) {
   const rest = omit(props, "class", "variant", "size");
   return (
     <button
       type="button"
       data-slot="button"
-      class={cx(
-        `${base} ${variants[props.variant ?? "default"]} ${sizes[props.size]}`,
-        props.class,
-      )}
+      class={cx(buttonClass(props.variant, props.size), props.class)}
       {...rest}
     />
   );
 }
 
-export { Button, type ButtonProps };
+export { Button, buttonClass, type ButtonProps };

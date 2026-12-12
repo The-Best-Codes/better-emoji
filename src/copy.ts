@@ -1,4 +1,4 @@
-export const SIZES = [32, 64, 128, 256, 512, 0] as const;
+export const SIZES = [32, 48, 64, 128, 256, 512, 0] as const;
 export type Size = (typeof SIZES)[number];
 export const sizeLabel = (s: Size) => (s === 0 ? "Full" : `${s}`);
 
@@ -96,6 +96,40 @@ function resize(img: ImageData, tw: number, th: number) {
   return out;
 }
 
+// Emoji Kitchen art has uneven transparent margins, which makes it render
+// smaller than native emoji. Crop to the visible pixels and center the result
+// in a square so it fills the whole output size.
+function trimSquare(img: ImageData) {
+  const { width: w, height: h, data } = img;
+  let l = w,
+    t = h,
+    r = -1,
+    b = -1;
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++)
+      if (data[(y * w + x) * 4 + 3]) {
+        if (x < l) l = x;
+        if (x > r) r = x;
+        if (y < t) t = y;
+        if (y > b) b = y;
+      }
+  if (r < 0) return img;
+  const cw = r - l + 1;
+  const ch = b - t + 1;
+  const side = Math.max(cw, ch);
+  const out = new ImageData(side, side);
+  const ox = (side - cw) >> 1;
+  const oy = (side - ch) >> 1;
+  for (let y = 0; y < ch; y++) {
+    const from = ((t + y) * w + l) * 4;
+    out.data.set(
+      data.subarray(from, from + cw * 4),
+      ((oy + y) * side + ox) * 4,
+    );
+  }
+  return out;
+}
+
 export async function pngAt(url: string, size: Size): Promise<Blob> {
   const blob = await fetchBlob(url);
   if (size === 0)
@@ -113,9 +147,9 @@ export async function pngAt(url: string, size: Size): Promise<Blob> {
   const [, sctx] = mk(w, h);
   sctx.drawImage(bmp, 0, 0);
   bmp.close();
-  const [out, ctx] = mk(size, Math.round((size * h) / w));
+  const [out, ctx] = mk(size, size);
   ctx.putImageData(
-    resize(sctx.getImageData(0, 0, w, h), out.width, out.height),
+    resize(trimSquare(sctx.getImageData(0, 0, w, h)), size, size),
     0,
     0,
   );
